@@ -1,15 +1,29 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Token Radar: pre-token protocols ranked by implied value</title>
-<link rel="stylesheet" href="app.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A research dashboard for protocol launch valuations from a sealed DefiLlama snapshot.">
+  <title>Protocol Radar</title>
+  <link rel="stylesheet" href="app.css">
+  <script defer src="../data.js"></script>
+  <script defer src="app.js"></script>
 </head>
 <body>
-<a class="skip" href="#board">Skip to the board</a>
-<main id="board" tabindex="-1" aria-busy="true"></main>
-<script src="../data.js"></script>
-<script src="app.js"></script>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="mast">
+    <div class="shell mast-in">
+      <a class="brand" href="#board"><i class="emblem" aria-hidden="true"></i>Protocol Radar</a>
+      <nav aria-label="Dashboard views">
+        <a data-view="board" href="#board">Ranked board</a>
+        <a data-view="watch" href="#watch">Watchlist</a>
+        <a data-view="live" href="#live">Live comparables</a>
+        <a data-view="method" href="#method">Method</a>
+      </nav>
+      <span id="as-of" class="date"></span>
+    </div>
+  </header>
+  <main id="content" class="shell" tabindex="-1"></main>
+  <footer class="shell footer"><span>DefiLlama protocol snapshot</span><a href="#method">Valuation methodology</a></footer>
 </body>
 </html>
