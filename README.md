@@ -2,7 +2,9 @@
 
 Explore hypothetical market caps for protocols that record no token in make.fun’s sealed DefiLlama snapshot of 14 November 2026. The ranked board, full official watchlist, and observed comparables are searchable, filterable, and available as CSV. The detail views break down the valuation inputs, comparable protocols and research steps.
 
-The model blends the market cap to TVL multiples of size-matched peers and adjusts for reported seven-day TVL change and time tracked. The range reflects peer dispersion and missing observations. It is conditional on a token launch. The snapshot is the contest input and is read at runtime.
+The model blends the market cap to TVL multiples of size-matched peers and adjusts for reported seven-day TVL change and time tracked. It estimates market cap conditional on a launch. Five held-out groups by token identity measure how often the ranges contain the recorded market caps of traded comparables. The other four groups calibrate the range in each test. On this snapshot, coverage increased from 38 to 73 of 90 observations, and the median point error factor was 3.79×. Those observations measure current traded markets and do not validate how a new token will trade.
+
+Research plans include documented vault examples for [Steakhouse](https://www.steakhouse.financial/docs/risk-management/monitoring/vault-setup-and-controls), [Gauntlet](https://app.morpho.org/curator/gauntlet) and [Sentora](https://app.morpho.org/curator/sentora).
 
 ## Build and view
 

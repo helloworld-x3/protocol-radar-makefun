@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 // Valuations are conditional on a launch. The sealed input has no launch odds.
 export interface Protocol {
   slug: string;
@@ -93,19 +95,76 @@ function estimate(protocol: Protocol, universe: Protocol[], asOf: number) {
     age_days: age,
     multiple, maturity, growth, group, evidence,
     implied_value_usd: central,
-    low_usd: Math.max(1, Math.round(central * Math.exp(-width))),
-    high_usd: Math.round(Math.min(USD_LIMIT, central * Math.exp(width))),
+    width,
     peers: matches.slice(0, 5).map((item) => ({
       name: item.name, slug: item.slug, multiple: item.mcap_usd! / item.tvl_usd, market_cap: item.mcap_usd,
     })),
   };
 }
 
+const TARGET_COVERAGE = .8;
+const foldNumber = (row: Protocol) => {
+  const token = (row.gecko_id ?? row.symbol ?? row.slug).toLowerCase();
+  const hash = createHash('sha256').update(token).digest('hex');
+  return Number(BigInt('0x' + hash) % 5n);
+};
+
+function validation(pool: Protocol[], asOf: number) {
+  const groups = Array.from({ length: 5 }, (_, id) => pool.filter((row) => foldNumber(row) === id))
+    .filter((group) => group.length);
+  if (pool.length < 20 || groups.length < 3) {
+    return { scale: 1, sample: 0, target: TARGET_COVERAGE, old_coverage: null, calibrated_coverage: null, median_factor: null };
+  }
+
+  function heldOut(parts: Protocol[][]) {
+    return parts.map((test, index) => {
+      const training = parts.flatMap((part, partIndex) => partIndex === index ? [] : part);
+      return test.map((row) => {
+        const { implied_value_usd, width } = estimate(row, training, asOf);
+        const error = Math.abs(Math.log(row.mcap_usd! / implied_value_usd));
+        return { error, width, normalized: error / width };
+      });
+    });
+  }
+
+  function scaleFor(scores: ReturnType<typeof heldOut>[number]) {
+    const errors = scores.map((row) => row.normalized).sort((a, b) => a - b);
+    const index = Math.min(errors.length, Math.ceil((errors.length + 1) * TARGET_COVERAGE)) - 1;
+    return Math.max(1, errors[index]);
+  }
+
+  const predictions = heldOut(groups);
+  let before = 0;
+  let after = 0;
+  for (const [index, fold] of predictions.entries()) {
+    const trainingFolds = groups.filter((_, i) => i !== index);
+    const scale = scaleFor(heldOut(trainingFolds).flat());
+    before += fold.filter((row) => row.normalized <= 1).length;
+    after += fold.filter((row) => row.normalized <= scale).length;
+  }
+  const scores = predictions.flat();
+  return {
+    scale: scaleFor(scores),
+    sample: scores.length,
+    target: TARGET_COVERAGE,
+    old_coverage: before / scores.length,
+    calibrated_coverage: after / scores.length,
+    median_factor: Math.exp(quantile(scores.map((row) => row.error).sort((a, b) => a - b), .5)),
+  };
+}
+
+const vaultSources = new Map([
+  ['steakhouse-financial', 'Inspect the Steakhouse Prime USDC vault on Base. Compare available withdrawals, allocation caps and pending changes with Steakhouse’s Vault Setup and Controls documentation.'],
+  ['gauntlet', 'Open Gauntlet’s curator page in Morpho. Select a vault on a chain shown in the snapshot and compare withdrawable liquidity with the largest collateral allocation.'],
+  ['sentora-curator', 'Open Sentora’s curator page in Morpho. Inspect the underlying allocations of a listed vault and compare its instant liquidity with the total vault deposits.'],
+]);
+
 function plan(protocol: Protocol) {
   const chain = protocol.chains[0] ?? 'a chain listed in the official docs';
   const group = family(protocol.category);
   const name = protocol.name;
-  const action = group === 'Credit'
+  const example = vaultSources.get(protocol.slug);
+  const action = example ?? (group === 'Credit'
     ? `On ${chain}, open ${name}'s lending market in read-only mode. Compare supply caps and available withdrawals before simulating a small supply; skip borrowing or leverage.`
     : group === 'Markets'
       ? `On ${chain}, compare two published markets on ${name} and simulate a small order or position. Inspect fees, price impact and closing costs before proceeding.`
@@ -113,11 +172,12 @@ function plan(protocol: Protocol) {
         ? `On ${chain}, inspect ${name}'s vault holdings, allocation rules and redemption terms. Preview a minimal deposit and withdrawal only on a documented test environment.`
         : group === 'Asset products'
           ? `Review ${name}'s listed assets on ${chain}. Check redemption restrictions, issuer backing and eligibility before simulating any deposit. Skip restricted products.`
-          : `On ${chain}, open ${name}'s documented app and look for a public demo or testnet. Simulate its core action and confirm the effect in the official explorer.`;
+          : `On ${chain}, open ${name}'s documented app and look for a public demo or testnet. Simulate its core action and confirm the effect in the official explorer.`);
   return [
-    { phase: 'Verify', cost: '$0 in read-only mode', time: '5–8 min', text: `Start with the DefiLlama listing for ${name}. Follow its official docs and confirm whether any current program recognizes the intended chain, wallet and action.` },
-    { phase: 'Rehearse', cost: '$0 for a preview; gas shown separately', time: '8–15 min', text: action },
-    { phase: 'Record', cost: '$0 for the check', time: '5 min, then review weekly', text: 'Save the official eligibility page and, if you used a test environment, the receipt. Recheck exclusions and dates before repeating any activity.' },
+    { phase: 'Verify eligibility', cost: '$0 to read', time: '5–8 min', text: `Follow the official docs from the DefiLlama listing for ${name}. Record the program’s dates, accepted chain and exact credited action. Treat an awards program as unconfirmed until the protocol documents it.` },
+    { phase: 'Choose a market', cost: '$0 for research', time: '8–15 min', text: action },
+    { phase: 'Price the full round trip', cost: '$0 for an unsigned quote', time: '5–10 min', text: `Use a documented preview or test environment for ${name} on ${chain}. Record entry and exit fees, gas estimates and any delay or withdrawal cap. Compare both legs on the same network.` },
+    { phase: 'Check eligibility evidence', cost: '$0 to verify', time: '5 min, then review weekly', text: 'Save the official eligibility page and, if one exists, the test receipt. Compare the credited action and date to the published rules before tracking it as eligible.' },
   ];
 }
 
@@ -127,12 +187,17 @@ export function buildRadar(snapshot: Snapshot) {
   const pricing = trading.filter((row) => (row.mcap_usd ?? 0) >= 100_000 && !derivative(row));
   if (!pricing.length) throw new Error('The snapshot has no priced comparables');
   const asOf = Date.parse(snapshot.as_of);
+  const valuationCheck = validation(pricing, asOf);
   const raw = snapshot.protocols
     .filter((row) => watchlist.has(row.slug) || (!tokenRecorded(row) && !derivative(row)))
     .map((row) => {
       const steps = plan(row);
+      const { width, ...valuation } = estimate(row, pricing, asOf);
+      const spread = Math.exp(width * valuationCheck.scale);
       return {
-        ...row, ...estimate(row, pricing, asOf), watchlist: watchlist.has(row.slug), steps,
+        ...row, ...valuation, watchlist: watchlist.has(row.slug), steps,
+        low_usd: Math.max(1, Math.round(valuation.implied_value_usd / spread)),
+        high_usd: Math.min(USD_LIMIT, Math.round(valuation.implied_value_usd * spread)),
         farm_steps: steps.map((step) => `${step.phase} — ${step.text} Cost: ${step.cost}. Time: ${step.time}.`),
       };
     })
@@ -147,7 +212,8 @@ export function buildRadar(snapshot: Snapshot) {
     radar: {
       as_of: snapshot.as_of, source: snapshot.source, floor_usd: snapshot.floor_usd,
       protocols_total: snapshot.protocols.length, watchlist_size: watchlist.size,
-      board_size: board.length, early_size: board.length - watchlist.size, live_size: live.length, rows, live,
+      board_size: board.length, early_size: board.length - watchlist.size, live_size: live.length,
+      valuation_check: valuationCheck, rows, live,
     },
   };
 }
